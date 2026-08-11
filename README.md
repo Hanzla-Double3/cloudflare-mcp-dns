@@ -1,7 +1,8 @@
 # cloudflare-dns-mcp
 
-An [MCP](https://modelcontextprotocol.io) server (stdio transport) that lets an LLM check,
-claim, release, and list subdomains under a root domain, backed by the Cloudflare DNS API.
+An [MCP](https://modelcontextprotocol.io) server that lets an LLM check, claim, release, and
+list subdomains under a root domain, backed by the Cloudflare DNS API. Runs over stdio
+(local, default) or streamable HTTP (remote, behind a bearer token).
 
 ## Tools
 
@@ -33,12 +34,24 @@ cp .env.example .env
 
 ## Running
 
+By default the server runs over stdio, meant to be launched by an MCP client rather than
+run standalone:
+
 ```bash
 python main.py
 ```
 
-The server communicates over stdio, so it's meant to be launched by an MCP client rather
-than run standalone.
+To run it as a standalone remote server over streamable HTTP instead, set `MCP_TRANSPORT=http`
+plus a shared-secret `MCP_HTTP_TOKEN` (see `.env.example`):
+
+```bash
+MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=8000 MCP_HTTP_TOKEN=a-long-random-secret python main.py
+```
+
+`MCP_HTTP_TOKEN` is required in HTTP mode — the server refuses to start without it, since it
+can create and delete DNS records and must not be exposed unauthenticated. Every request needs
+`Authorization: Bearer <token>`; requests without it (or with the wrong token) get a 401. Put a
+reverse proxy with TLS in front of it if it's reachable from the public internet.
 
 ### Claude Code
 
@@ -67,6 +80,29 @@ Or add it by hand to `.mcp.json` (project scope) or `~/.claude.json` (user scope
 }
 ```
 
+If the server is running remotely over HTTP instead:
+
+```bash
+claude mcp add --transport http cloudflare-dns https://your-host/mcp \
+  --header "Authorization: Bearer your-mcp-http-token"
+```
+
+or in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "cloudflare-dns": {
+      "type": "http",
+      "url": "https://your-host/mcp",
+      "headers": {
+        "Authorization": "Bearer your-mcp-http-token"
+      }
+    }
+  }
+}
+```
+
 ### opencode
 
 Add to `opencode.json` (project) or `~/.config/opencode/opencode.json` (global):
@@ -83,6 +119,24 @@ Add to `opencode.json` (project) or `~/.config/opencode/opencode.json` (global):
         "CLOUDFLARE_API_TOKEN_DNS": "your-token",
         "CLOUDFLARE_ZONE_ID": "your-zone-id",
         "CLOUDFLARE_ROOT_DOMAIN": "example.com"
+      }
+    }
+  }
+}
+```
+
+If the server is running remotely over HTTP instead, use `type: "remote"`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "cloudflare-dns": {
+      "type": "remote",
+      "url": "https://your-host/mcp",
+      "enabled": true,
+      "headers": {
+        "Authorization": "Bearer your-mcp-http-token"
       }
     }
   }
@@ -109,8 +163,28 @@ Generic stdio client config:
 }
 ```
 
+Generic streamable HTTP client config:
+
+```json
+{
+  "mcpServers": {
+    "cloudflare-dns": {
+      "type": "http",
+      "url": "https://your-host/mcp",
+      "headers": {
+        "Authorization": "Bearer your-mcp-http-token"
+      }
+    }
+  }
+}
+```
+
 ## Security
 
 Never commit your `.env` file — it contains a Cloudflare API token that can edit DNS records
 for your zone. `.gitignore` already excludes it; only `.env.example` (with placeholder values)
 is tracked.
+
+If you run the HTTP transport, `MCP_HTTP_TOKEN` is the only thing standing between the
+internet and DNS write access to your zone — treat it like the Cloudflare token itself
+(long/random, not committed, rotated if it ever leaks), and put it behind TLS.
