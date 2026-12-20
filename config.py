@@ -18,6 +18,8 @@ class Config:
     zone_id: str
     root_domain: str
     api_base_url: str
+    # Every domain the record tools may touch. Always includes root_domain.
+    domains: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -30,11 +32,14 @@ class Config:
             raise ConfigError("CLOUDFLARE_ZONE_ID is required")
         if not root_domain:
             raise ConfigError("CLOUDFLARE_ROOT_DOMAIN is required")
+        root_domain = root_domain.strip().strip(".").lower()
+        extra = (d.strip().strip(".").lower() for d in os.environ.get("CLOUDFLARE_DOMAINS", "").split(","))
         return cls(
             api_token=token,
             zone_id=zone_id,
             root_domain=root_domain,
             api_base_url=(os.environ.get("CLOUDFLARE_API_BASE_URL") or DEFAULT_API_BASE_URL).rstrip("/"),
+            domains=tuple(dict.fromkeys([root_domain, *(d for d in extra if d)])),
         )
 
     def hostname_for(self, subdomain: str) -> str:

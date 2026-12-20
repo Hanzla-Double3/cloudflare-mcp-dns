@@ -1,7 +1,8 @@
 """faybers_dns entrypoint.
 
 An MCP server that lets an LLM check, claim, release, and list subdomains
-under <ROOT_DOMAIN> backed by the Cloudflare DNS API. Runs over stdio by
+under <ROOT_DOMAIN>, and manage A, AAAA, CNAME, MX and TXT records on every
+allowed domain, backed by the Cloudflare DNS API. Runs over stdio by
 default, or over streamable HTTP (behind a bearer token) when
 MCP_TRANSPORT=http.
 """
@@ -23,6 +24,7 @@ from starlette.types import Receive, Scope, Send
 
 from cloudflare import CloudflareClient
 from config import Config, ConfigError
+from records import register_record_tools
 
 
 @dataclass
@@ -44,7 +46,7 @@ def _build_lifespan(config: Config):
 
 
 def build_server(config: Config) -> MCPServer:
-    mcp = MCPServer("cloudflare-dns", version="1.0.0", lifespan=_build_lifespan(config))
+    mcp = MCPServer("cloudflare-dns", version="1.1.0", lifespan=_build_lifespan(config))
 
     @mcp.tool(
         description=f"Check whether <subdomain>.{config.root_domain} already has a DNS record."
@@ -115,11 +117,17 @@ def build_server(config: Config) -> MCPServer:
         state: AppState = ctx.request_context.lifespan_context
         fqdn = state.config.hostname_for(subdomain)
 
-        existing = await state.cf.find_record(fqdn)
-        if existing is None:
+        existing = await state.cf.list_records(state.config.root_domain, name=fqdn)
+        if not existing:
             return {"success": False, "error": f"no record found for {fqdn}"}
+        if len(existing) > 1 or existing[0].type != "A":
+            return {
+                "success": False,
+                "error": f"{fqdn} has records other than a single A record; use delete_dns_record",
+                "types": sorted(r.type for r in existing),
+            }
 
-        await state.cf.delete_record(existing.id)
+        await state.cf.delete_record(existing[0].id)
         return {"success": True, "fqdn": fqdn, "removed": True}
 
     @mcp.tool(
@@ -144,6 +152,7 @@ def build_server(config: Config) -> MCPServer:
             )
         return {"count": len(records), "records": records}
 
+    register_record_tools(mcp, config)
     return mcp
 
 
